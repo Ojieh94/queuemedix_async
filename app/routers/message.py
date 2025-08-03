@@ -1,22 +1,19 @@
 from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 from app.models import Message
-from app.database import get_db
+from app.database import get_async_db
 
 router = APIRouter(
     tags=["Message Bot"]
 )
 
 @router.get("/chat/history/{user_id}/{other_user_id}")
-def get_chat_history(user_id: int, other_user_id: int, db: Session = Depends(get_db)):
-    messages = db.query(Message).filter(
+async def get_chat_history(user_id: int, other_user_id: int, db: AsyncSession = Depends(get_async_db)):
+    stmt = select(Message).where(
         ((Message.sender_id == user_id) & (Message.receiver_id == other_user_id)) |
         ((Message.sender_id == other_user_id) & (Message.receiver_id == user_id))
-    ).order_by(Message.timestamp).all()
-    
+    ).order_by(Message.timestamp)
+    result = await db.execute(stmt)
+    messages = result.scalars().all()
     return messages
-
-"""
-We’ll use Redis and Celery for notifications.
-check celery_config.py file, tasks.py file
-"""

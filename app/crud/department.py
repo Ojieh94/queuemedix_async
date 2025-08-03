@@ -1,4 +1,5 @@
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 from typing import Optional, List
 from app import models, schemas
 
@@ -10,45 +11,43 @@ update department
 delete department
 """
 
-def create_department(payload: schemas.DepartmentCreate, db: Session) -> models.Department:
+async def create_department(payload: schemas.DepartmentCreate, db: AsyncSession) -> models.Department:
     department = models.Department(**payload.model_dump())
-
     db.add(department)
-    db.commit()
-    db.refresh(department)
+    await db.commit()
+    await db.refresh(department)
     return department
 
-def list_departments(skip: int, limit: int, search: Optional[str], db: Session) -> List[models.Department]:
-    query =  db.query(models.Department)
-    
+async def list_departments(skip: int, limit: int, search: Optional[str], db: AsyncSession) -> List[models.Department]:
+    stmt = select(models.Department)
     if search:
-        query = query.filter(models.Department.name.contains(search))
-    
-    return query.offset(skip).limit(limit).all()
+        stmt = stmt.where(models.Department.name.contains(search))
+    stmt = stmt.offset(skip).limit(limit)
+    result = await db.execute(stmt)
+    return result.scalars().all()
 
-def get_department_by_id(department_id: int, db: Session) -> models.Department:
-    return db.query(models.Department).filter(models.Department.id == department_id).first()
+async def get_department_by_id(department_id: int, db: AsyncSession) -> Optional[models.Department]:
+    stmt = select(models.Department).where(models.Department.id == department_id)
+    result = await db.execute(stmt)
+    return result.scalars().first()
 
-def update_department(department_id: int, payload: schemas.DepartmentUpdate, db: Session) -> models.Department:
-    department = get_department_by_id(department_id, db)
-
+async def update_department(department_id: int, payload: schemas.DepartmentUpdate, db: AsyncSession) -> Optional[models.Department]:
+    department = await get_department_by_id(department_id, db)
     if not department:
         return False
-    
-    updated_data = payload.model_dump(exclude_unset=True)
 
+    updated_data = payload.model_dump(exclude_unset=True)
     for k, v in updated_data.items():
         setattr(department, k, v)
-        
-    db.commit()
-    db.refresh(department)
+
+    await db.commit()
+    await db.refresh(department)
     return department
 
-def delete_department(department_id: int, db: Session):
-    department = get_department_by_id(department_id, db)
-    
+async def delete_department(department_id: int, db: AsyncSession):
+    department = await get_department_by_id(department_id, db)
     if not department:
         return False
-    
-    db.delete(department)
-    db.commit()
+
+    await db.delete(department)
+    await db.commit()

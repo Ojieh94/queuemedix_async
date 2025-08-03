@@ -1,40 +1,43 @@
 from typing import List, Optional
 from fastapi import Depends, HTTPException
-from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy import or_, select, delete
+from sqlalchemy.ext.asyncio import AsyncSession
 from app import models, schemas
 from app.crud.hospitals import get_hospital_by_email
 
-def get_user_by_email(db: Session, email: str) -> models.User:
-    return db.query(models.User).filter(models.User.email == email).first()
+async def get_user_by_email(db: AsyncSession, email: str) -> Optional[models.User]:
+    result = await db.execute(select(models.User).where(models.User.email == email))
+    return result.scalars().first()
 
-
-def get_users(db: Session, offset: int = 0, limit: int = 10, search: Optional[str] = "") -> List[models.User]:
-    query = db.query(models.User)
-
+async def get_users(db: AsyncSession, offset: int = 0, limit: int = 10, search: Optional[str] = "") -> List[models.User]:
+    stmt = select(models.User)
     if search:
-        query = query.filter(
-            or_(models.User.name.contains(search),
-                models.User.state.contains(search))
+        stmt = stmt.where(
+            or_(
+                models.User.name.contains(search),
+                models.User.state.contains(search)
+            )
         )
+    stmt = stmt.offset(offset).limit(limit)
+    result = await db.execute(stmt)
+    return result.scalars().all()
 
-    return query.offset(offset).limit(limit).all()
+async def get_user(db: AsyncSession, user_id: int) -> Optional[models.User]:
+    result = await db.execute(select(models.User).where(models.User.id == user_id))
+    return result.scalars().first()
 
-def get_user(db: Session, user_id: int) -> models.User:
-    return db.query(models.User).filter(models.User.id == user_id).first()
-
-def delete_user(db: Session, user_id: int):
-    user = get_user(db=db, user_id=user_id)
+async def delete_user(db: AsyncSession, user_id: int):
+    user = await get_user(db=db, user_id=user_id)
     if not user:
-        False
+        return False
+    await db.delete(user)
+    await db.commit()
+    return True
 
-    db.delete(user)
-    db.commit()
-
-#getting all hospital and user's email address
-def confirm_emails(email: str, db: Session):
-    user_email = get_user_by_email(db=db, email=email)
-    hospital_email = get_hospital_by_email(db=db, email=email)
+# getting all hospital and user's email address
+async def confirm_emails(email: str, db: AsyncSession):
+    user_email = await get_user_by_email(db=db, email=email)
+    hospital_email = await get_hospital_by_email(db=db, email=email)
     
     if user_email:
         return user_email
@@ -43,13 +46,11 @@ def confirm_emails(email: str, db: Session):
     else:
         return None
 
-
-# def password_reset_email(email: str, db: Session):
-#     email_check = confirm_emails(email, db)
-
-#     email = db.query(models.PasswordResetToken).filter(models.PasswordResetToken.email == email_check).first()
-
-#     if not email:
+# Example for password_reset_email (commented out)
+# async def password_reset_email(email: str, db: AsyncSession):
+#     email_check = await confirm_emails(email, db)
+#     result = await db.execute(select(models.PasswordResetToken).where(models.PasswordResetToken.email == email_check))
+#     email_obj = result.scalars().first()
+#     if not email_obj:
 #         return None
-    
-#     return email
+#     return email_obj

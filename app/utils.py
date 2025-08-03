@@ -1,8 +1,8 @@
 import re
-from sqlalchemy.orm import Session
-from app.models import SignupLink
 from datetime import datetime, timedelta
-
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from app.models import SignupLink
 from app.crud.hospitals import get_hospital_by_email
 from app.crud.users import get_user_by_email
 
@@ -18,7 +18,7 @@ def validate_password(password: str, first_name: str, last_name: str) -> str:
         return "Password must contain at least one lowercase letter"
     if not re.search(r'[0-9]', password):
         return "Password must contain at least one digit"
-    if not re.search(r'[!@#$%^&*(),.?":{}|<>]', password):
+    if not re.search(r'[!@#$%^&*(),.?\":{}|<>]', password):
         return "Password must contain at least one special character"
     if ' ' in password:
         return "Password must not contain spaces"
@@ -36,29 +36,34 @@ def validate_hospital_password(password: str, name: str, owner_name: str) -> str
         return "Password must contain at least one lowercase letter"
     if not re.search(r'[0-9]', password):
         return "Password must contain at least one digit"
-    if not re.search(r'[!@#$%^&*(),.?":{}|<>]', password):
+    if not re.search(r'[!@#$%^&*(),.?\":{}|<>]', password):
         return "Password must contain at least one special character"
     if ' ' in password:
         return "Password must not contain spaces"
     return "Password is valid"
 
-# To get current user for authentication
-def get_hospital_or_user(db: Session, email: str):
-    user = get_hospital_by_email(db, email)
+
+# async version using AsyncSession
+async def get_hospital_or_user(db: AsyncSession, email: str):
+    user = await get_hospital_by_email(db, email)
     if not user:
-        user = get_user_by_email(db, email)
+        user = await get_user_by_email(db, email)
     return user
 
-def validate_signup_token(token: str, db: Session) -> bool:
-    signup_link = db.query(SignupLink).filter(SignupLink.token == token).first()
+
+#async validation of signup token
+async def validate_signup_token(token: str, db: AsyncSession) -> bool:
+    result = await db.execute(select(SignupLink).where(SignupLink.token == token))
+    signup_link = result.scalars().first()
+
     if not signup_link:
         return False
     if signup_link.is_used:
         return False
-    # Check if the token is expired (e.g., valid for 24 hours)
     if signup_link.created_at < datetime.now() - timedelta(hours=24):
         return False
     return True
+
 
 def remaining_time(created_at: datetime) -> str:
     time_diff = created_at - datetime.now()
@@ -67,4 +72,3 @@ def remaining_time(created_at: datetime) -> str:
     hours, remainder = divmod(remainder, 3600)
     minutes, seconds = divmod(remainder, 60)
     return f"{days} days, {hours} hours, {minutes} minutes, {seconds} seconds"
-

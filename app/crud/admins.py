@@ -1,41 +1,50 @@
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 from app import models, schemas
 
+async def get_admin(db: AsyncSession, admin_id: int):
+    result = await db.execute(select(models.Admin).filter(models.Admin.id == admin_id))
+    return result.scalars().first()
 
-def get_admin(db: Session, admin_id: int):
-    return db.query(models.Admin).filter(models.Admin.id == admin_id).first()
+async def get_admins(db: AsyncSession, offset: int = 0, limit: int = 10):
+    result = await db.execute(
+        select(models.Admin).offset(offset).limit(limit)
+    )
+    return result.scalars().all()
 
+async def get_admin_by_email(db: AsyncSession, email: str):
+    stmt = (
+        select(models.Admin)
+        .join(models.User, models.Admin.user_id == models.User.id)
+        .filter(models.User.email == email)
+    )
+    result = await db.execute(stmt)
+    return result.scalars().first()
 
-def get_admins(db: Session, offset: int = 0, limit: int = 10):
-    return db.query(models.Admin).offset(offset).limit(limit).all()
+async def get_admin_by_user_id(db: AsyncSession, user_id: int):
+    result = await db.execute(
+        select(models.Admin).filter(models.Admin.user_id == user_id)
+    )
+    return result.scalars().first()
 
-
-def get_admin_by_email(db: Session, email: str):
-    return db.query(models.Admin).join(models.User, models.Admin.user_id == models.User.id).filter(models.User.email == email).first()
-
-
-def get_admin_by_user_id(db: Session, user_id: int):
-    return db.query(models.Admin).filter(models.Admin.user_id == user_id).first()
-
-
-def update_admin(db: Session, admin_id: int, admin_payload: schemas.AdminUpdate) -> models.Admin:
-    admin = get_admin(db=db, admin_id=admin_id)
+async def update_admin(db: AsyncSession, admin_id: int, admin_payload: schemas.AdminUpdate) -> models.Admin:
+    admin = await get_admin(db=db, admin_id=admin_id)
     if not admin:
         return None
 
     admin_update = admin_payload.model_dump(exclude_unset=True)
     for k, v in admin_update.items():
-        setattr(k, v, admin)
+        setattr(admin, k, v)
 
-    db.commit()
-    db.refresh(admin)
+    await db.commit()
+    await db.refresh(admin)
     return admin
 
-
-def delete_admin(db: Session, admin_id: int):
-    admin = get_admin(db, admin_id)
+async def delete_admin(db: AsyncSession, admin_id: int):
+    admin = await get_admin(db, admin_id)
     if not admin:
         return False
 
-    db.delete(admin)
-    db.commit()
+    await db.delete(admin)
+    await db.commit()
+    return True

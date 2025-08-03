@@ -1,75 +1,85 @@
-from sqlalchemy.orm import Session
-from sqlalchemy.sql import or_
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from sqlalchemy import or_
 from typing import Optional, List
 from app import models, schemas
 
 """
-creat hospital
+create hospital
 list hospitals
 get a single hospital by name
 update hospital details
 delete/remove hospital
 """
 
-def create_hospital(payload: schemas.HospitalCreate, db: Session) -> models.Hospital:
+async def create_hospital(payload: schemas.HospitalCreate, db: AsyncSession) -> models.Hospital:
     hospital = models.Hospital(**payload.model_dump())
-
     db.add(hospital)
-    db.commit()
-    db.refresh(hospital)
+    await db.commit()
+    await db.refresh(hospital)
     return hospital
 
+async def get_hospital_by_email(db: AsyncSession, email: str) -> Optional[models.Hospital]:
+    result = await db.execute(select(models.Hospital).filter(models.Hospital.email == email))
+    return result.scalars().first()
 
-def get_hospital_by_email(db: Session, email: str) -> models.Hospital:
-    return db.query(models.Hospital).filter(models.Hospital.email == email).first()
+async def get_hospital_id(hospital_id: int, db: AsyncSession) -> Optional[models.Hospital]:
+    result = await db.execute(select(models.Hospital).filter(models.Hospital.id == hospital_id))
+    return result.scalars().first()
 
-def get_hospital_id(hospital_id: int, db: Session) -> models.Hospital:
-    return db.query(models.Hospital).filter(models.Hospital.id == hospital_id).first()
-
-
-def get_hospitals(db: Session, offset: int = 0, limit: int = 10, search: Optional[str] = "") -> List[models.Hospital]:
-    query =  db.query(models.Hospital)
-    
+async def get_hospitals(db: AsyncSession, offset: int = 0, limit: int = 10, search: Optional[str] = "") -> List[models.Hospital]:
+    stmt = select(models.Hospital)
     if search:
-        query = query.filter(
+        stmt = stmt.filter(
             or_(models.Hospital.name.contains(search), models.Hospital.state.contains(search))
-            )
-    
-    return query.offset(offset).limit(limit).all()
+        )
+    stmt = stmt.offset(offset).limit(limit)
+    result = await db.execute(stmt)
+    return result.scalars().all()
 
-#get hospital doctors
-def get_hospital_doctors(hospital_id: int, db: Session):
-    return db.query(models.Doctor).filter(models.Doctor.hospital_id == hospital_id).all()
+# get hospital doctors
+async def get_hospital_doctors(hospital_id: int, db: AsyncSession):
+    result = await db.execute(select(models.Doctor).filter(models.Doctor.hospital_id == hospital_id))
+    return result.scalars().all()
 
-#get available doctors 
-def get_hospital_available_doctors(hospital_id: int, db: Session):
-    return db.query(models.Doctor).filter(models.Doctor.hospital_id == hospital_id, models.Doctor.is_available == True).all()
+# get available doctors 
+async def get_hospital_available_doctors(hospital_id: int, db: AsyncSession):
+    result = await db.execute(
+        select(models.Doctor).filter(
+            models.Doctor.hospital_id == hospital_id,
+            models.Doctor.is_available == True
+        )
+    )
+    return result.scalars().all()
 
-#get all appointments
-def get_hospital_appointments(hospital_id: int, db: Session):
-    return db.query(models.Appointment).filter(models.Appointment.hospital_id == hospital_id).all()
+# get all appointments
+async def get_hospital_appointments(hospital_id: int, db: AsyncSession):
+    result = await db.execute(select(models.Appointment).filter(models.Appointment.hospital_id == hospital_id))
+    return result.scalars().all()
 
-def get_hospital_by_name(name: str, db: Session) -> models.Hospital:
-    return db.query(models.Hospital).filter(models.Hospital.name == name).first()
+async def get_hospital_by_name(name: str, db: AsyncSession) -> Optional[models.Hospital]:
+    result = await db.execute(select(models.Hospital).filter(models.Hospital.name == name))
+    return result.scalars().first()
 
-def update_hospital(hospital_id: int, payload: schemas.HospitalUpdate, db: Session) -> models.Hospital:
-    hospital = db.query(models.Hospital).filter(models.Hospital.id == hospital_id).first()
+async def update_hospital(hospital_id: int, payload: schemas.HospitalUpdate, db: AsyncSession) -> Optional[models.Hospital]:
+    result = await db.execute(select(models.Hospital).filter(models.Hospital.id == hospital_id))
+    hospital = result.scalars().first()
     if not hospital:
         return False
-    
+
     hospital_dict = payload.model_dump(exclude_unset=True)
     for k, v in hospital_dict.items():
         setattr(hospital, k, v)
-    
-    db.commit()
-    db.refresh(hospital)
 
+    await db.commit()
+    await db.refresh(hospital)
     return hospital
 
-def delete_hospital(hospital_id: int, db: Session):
-    hospital = db.query(models.Hospital).filter(models.Hospital.id == hospital_id).first()
+async def delete_hospital(hospital_id: int, db: AsyncSession):
+    result = await db.execute(select(models.Hospital).filter(models.Hospital.id == hospital_id))
+    hospital = result.scalars().first()
     if not hospital:
         return False
-    
-    db.delete(hospital)
-    db.commit()
+
+    await db.delete(hospital)
+    await db.commit()

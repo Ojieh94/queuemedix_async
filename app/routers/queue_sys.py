@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 from sqlalchemy import asc
-from app.database import get_db
+from app.database import get_async_db
 from app.models import Appointment
 from app.utils import remaining_time
 
@@ -39,7 +40,7 @@ manager = ConnectionManager()
 
 
 @router.websocket("/ws/queue/{hospital_id}")
-async def websocket_endpoint(websocket: WebSocket, hospital_id: int, db: Session = Depends(get_db)):
+async def websocket_endpoint(websocket: WebSocket, hospital_id: int, db: AsyncSession = Depends(get_async_db)):
     """ WebSocket endpoint that streams queue updates filtered by hospital """
     await manager.connect(websocket, hospital_id)
 
@@ -53,11 +54,14 @@ async def websocket_endpoint(websocket: WebSocket, hospital_id: int, db: Session
         manager.disconnect(websocket, hospital_id)
 
 
-async def notify_queue_update(db: Session, hospital_id: int):
+async def notify_queue_update(db: AsyncSession, hospital_id: int):
     """ Sends updated queue only to clients connected to the specific hospital """
-    queue = db.query(Appointment).filter(Appointment.hospital_id == hospital_id).order_by(
-        asc(Appointment.scheduled_time)
-    ).all()
+    result = await db.execute(
+        select(Appointment).where(Appointment.hospital_id == hospital_id).order_by(
+            asc(Appointment.scheduled_time)
+        )
+    )
+    queue = result.scalars().all()
 
     queue_data = [{
         "id": appt.id,
@@ -71,11 +75,14 @@ async def notify_queue_update(db: Session, hospital_id: int):
     await manager.broadcast(hospital_id, {"type": "queue_update", "data": queue_data})
 
 
-async def send_initial_queue(websocket: WebSocket, db: Session, hospital_id: int):
+async def send_initial_queue(websocket: WebSocket, db: AsyncSession, hospital_id: int):
     """ Sends the current queue to a newly connected WebSocket client for a specific hospital """
-    queue = db.query(Appointment).filter(Appointment.hospital_id == hospital_id).order_by(
-        asc(Appointment.scheduled_time)
-    ).all()
+    result = await db.execute(
+        select(Appointment).where(Appointment.hospital_id == hospital_id).order_by(
+            asc(Appointment.scheduled_time)
+        )
+    )
+    queue = result.scalars().all()
 
     queue_data = [{
         "id": appt.id,

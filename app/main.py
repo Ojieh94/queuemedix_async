@@ -1,14 +1,15 @@
 import os
-import redis
+import redis.asyncio as redis
 from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, Depends, WebSocketDisconnect
-from sqlalchemy.orm import Session
-from apscheduler.schedulers.background import BackgroundScheduler
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.orm import sessionmaker
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from contextlib import asynccontextmanager
 from datetime import datetime
 
 # Import database and models
-from app.database import engine, Base, SessionLocal, get_db
+from app.database import async_engine, Base, get_async_db
 from app.models import Message
 from app.websocket_manager import manager
 from tasks import send_notification
@@ -27,30 +28,22 @@ from fastapi.middleware.cors import CORSMiddleware
 load_dotenv()
 
 # Function to schedule the cleanup task
-
-
-def cleanup_job():
-    db: Session = SessionLocal()
-    try:
-        link.delete_expired_tokens(db)
-        reset_token.delete_expired_tokens(db)
-    except Exception as e:
-        print(f"Error deleting tokens from database: {e}")
-    finally:
-        db.close()
+async def cleanup_job():
+    async with get_async_db() as db:
+        try:
+            await link.delete_expired_tokens(db)
+            await reset_token.delete_expired_tokens(db)
+        except Exception as e:
+            print(f"Error deleting tokens from database: {e}")
 
 # Start the scheduler
-
-
 def start_scheduler():
-    scheduler = BackgroundScheduler()
+    scheduler = AsyncIOScheduler()
     scheduler.add_job(func=cleanup_job, trigger="interval", hours=24)
     scheduler.start()
     return scheduler
 
 # Use asynccontextmanager for lifespan management
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     scheduler = start_scheduler()
@@ -80,19 +73,17 @@ app.add_middleware(
 
 # Read Redis credentials from environment variables
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
-
+redis_client = redis.from_url(REDIS_URL, decode_responses=True)
 
 @app.get("/redis-test")
-def test_redis():
-    redis_client.set("message", "Hello from Redis!")
-    return {"redis_message": redis_client.get("message")}
+async def test_redis():
+    await redis_client.set("message", "Hello from Redis!")
+    msg = await redis_client.get("message")
+    return {"redis_message": msg}
 
 # WebSocket for chat functionality
-
-
 @app.websocket("/chat/{sender_id}/{receiver_id}")
-async def chat_endpoint(websocket: WebSocket, sender_id: int, receiver_id: int, db: Session = Depends(get_db)):
+async def chat_endpoint(websocket: WebSocket, sender_id: int, receiver_id: int, db: AsyncSession = Depends(get_async_db)):
     await manager.connect(websocket)
     try:
         while True:
@@ -102,7 +93,7 @@ async def chat_endpoint(websocket: WebSocket, sender_id: int, receiver_id: int, 
             message = Message(sender_id=sender_id, receiver_id=receiver_id,
                               message_text=data, timestamp=datetime.now())
             db.add(message)
-            db.commit()
+            await db.commit()
 
             # Send the message to all connected clients
             await manager.send_message(f"User {sender_id}: {data}")
@@ -110,10 +101,17 @@ async def chat_endpoint(websocket: WebSocket, sender_id: int, receiver_id: int, 
             # Trigger notification in the background
             send_notification.delay(receiver_id, data)
     except WebSocketDisconnect:
-        manager.disconnect(websocket)
+        await manager.disconnect(websocket)
 
-# Database initialization
-Base.metadata.create_all(bind=engine)
+# Database initialization using lifespan event handler
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Create tables on startup
+    async with async_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    scheduler = start_scheduler()
+    yield
+    scheduler.shutdown()
 
 # Include routers
 app.include_router(message.router)
@@ -131,7 +129,6 @@ app.include_router(admins.router)
 app.include_router(medical_records.router)
 app.include_router(queue_sys.router)
 
-
 @app.get('/')
-def root():
+async def root():
     return {'message': 'Queue_Medix API!'}

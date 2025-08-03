@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 from datetime import datetime, timedelta
 from app.crud.users import get_user_by_email
 # from app.crud.password_reset import update_password, update_hospital_password
 from app.oauth2 import authenticate_user, create_access_token, get_current_user, hash_password
-from app.database import get_db
+from app.database import get_async_db
 from app import models, schemas
 from app.crud.hospitals import get_hospital_by_email, create_hospital
 from app.utils import validate_hospital_password, validate_password
@@ -14,10 +15,9 @@ router = APIRouter(
     tags=['Authentication']
 )
 
-
 @router.post('/signup/hospital', status_code=201, response_model=schemas.HospitalBase)
-def hospital_signup(payload: schemas.HospitalCreate, db: Session = Depends(get_db)):
-    hospital = get_hospital_by_email(db, email=payload.email)
+async def hospital_signup(payload: schemas.HospitalCreate, db: AsyncSession = Depends(get_async_db)):
+    hospital = await get_hospital_by_email(db, email=payload.email)
     if hospital:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail='Email already registered')
@@ -31,13 +31,12 @@ def hospital_signup(payload: schemas.HospitalCreate, db: Session = Depends(get_d
 
     hashed_password = hash_password(payload.password)
     payload.password = hashed_password
-    return create_hospital(db=db, payload=payload)
-
+    return await create_hospital(db=db, payload=payload)
 
 @router.post("/signup/patient", status_code=201, response_model=schemas.PatientResponse)
-def patient_signup(payload: schemas.UserCreate, db: Session = Depends(get_db)):
+async def patient_signup(payload: schemas.UserCreate, db: AsyncSession = Depends(get_async_db)):
     # Check if the email already exists
-    patient = get_user_by_email(db, email=payload.email)
+    patient = await get_user_by_email(db, email=payload.email)
     if patient:
         raise HTTPException(status_code=400, detail="Email already registered")
 
@@ -60,8 +59,8 @@ def patient_signup(payload: schemas.UserCreate, db: Session = Depends(get_db)):
         role=schemas.UserRole.PATIENT,
     )
     db.add(user)
-    db.commit()
-    db.refresh(user)
+    await db.commit()
+    await db.refresh(user)
 
     dummy_patient_data = schemas.PatientCreate()
     # Create patient record
@@ -70,18 +69,18 @@ def patient_signup(payload: schemas.UserCreate, db: Session = Depends(get_db)):
         user_id=user.id
     )
     db.add(patient)
-    db.commit()
-    db.refresh(patient)
+    await db.commit()
+    await db.refresh(patient)
 
     return patient
 
-
 ##### DOCTOR SIGNUP SESSION #####
 @router.post("/signup/doctor", status_code=201, response_model=schemas.DoctorResponse)
-def doctor_signup(payload: schemas.DoctorUserCreate, token: str, db: Session = Depends(get_db)):
+async def doctor_signup(payload: schemas.DoctorUserCreate, token: str, db: AsyncSession = Depends(get_async_db)):
 
     # Validate the signup token
-    signup_link = db.query(models.SignupLink).filter(models.SignupLink.token == token).first()
+    result = await db.execute(select(models.SignupLink).filter(models.SignupLink.token == token))
+    signup_link = result.scalars().first()
     if not signup_link:
         raise HTTPException(status_code=400, detail="Invalid signup token")
     
@@ -98,10 +97,10 @@ def doctor_signup(payload: schemas.DoctorUserCreate, token: str, db: Session = D
 
     # Mark the token as used
     signup_link.is_used = True
-    db.commit()
+    await db.commit()
 
     # Check if the email already exists
-    doctor = get_user_by_email(db, email=payload.email)
+    doctor = await get_user_by_email(db, email=payload.email)
     if doctor:
         raise HTTPException(status_code=400, detail="Email already registered")
 
@@ -124,8 +123,8 @@ def doctor_signup(payload: schemas.DoctorUserCreate, token: str, db: Session = D
         role=schemas.UserRole.DOCTOR,
     )
     db.add(user)
-    db.commit()
-    db.refresh(user)
+    await db.commit()
+    await db.refresh(user)
 
     doctor_dummy_data = schemas.DoctorCreate()
     # Create Doctor record
@@ -135,18 +134,18 @@ def doctor_signup(payload: schemas.DoctorUserCreate, token: str, db: Session = D
         hospital_id=payload.hospital_id
     )
     db.add(doctor)
-    db.commit()
-    db.refresh(doctor)
+    await db.commit()
+    await db.refresh(doctor)
 
     return doctor
 
-
 ### ADMIN SESSION
 @router.post("/signup/admin", status_code=201, response_model=schemas.AdminBase)
-def admin_signup(payload: schemas.UserCreate, token: str, db: Session = Depends(get_db)):
+async def admin_signup(payload: schemas.UserCreate, token: str, db: AsyncSession = Depends(get_async_db)):
 
     # Validate the signup token
-    signup_link = db.query(models.SignupLink).filter(models.SignupLink.token == token).first()
+    result = await db.execute(select(models.SignupLink).filter(models.SignupLink.token == token))
+    signup_link = result.scalars().first()
     if not signup_link:
         raise HTTPException(status_code=400, detail="Invalid signup token")
     
@@ -163,10 +162,10 @@ def admin_signup(payload: schemas.UserCreate, token: str, db: Session = Depends(
 
     # Mark the token as used
     signup_link.is_used = True
-    db.commit()
+    await db.commit()
 
     # Check if the email already exists
-    admin = get_user_by_email(db, email=payload.email)
+    admin = await get_user_by_email(db, email=payload.email)
     if admin:
         raise HTTPException(status_code=400, detail="Email already registered")
 
@@ -189,8 +188,8 @@ def admin_signup(payload: schemas.UserCreate, token: str, db: Session = Depends(
         role=schemas.UserRole.ADMIN,
     )
     db.add(user)
-    db.commit()
-    db.refresh(user)
+    await db.commit()
+    await db.refresh(user)
 
     dummy_admin_payload = schemas.AdminCreate()
     # Create admin record
@@ -200,16 +199,15 @@ def admin_signup(payload: schemas.UserCreate, token: str, db: Session = Depends(
     )
 
     db.add(admin)
-    db.commit()
-    db.refresh(admin)
+    await db.commit()
+    await db.refresh(admin)
 
     return admin
 
-
 #### LOGIN ENDPOINT
 @router.post("/login", status_code=200)
-async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
-    user = authenticate_user(
+async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_async_db)):
+    user = await authenticate_user(
         db, email=form_data.username.lower(), password=form_data.password)
     if not user:
         raise HTTPException(
@@ -225,6 +223,3 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = 
     access_token = create_access_token(data=token_data)
 
     return {"access_token": access_token, "token_type": "bearer"}
-
-
-

@@ -3,19 +3,17 @@ from fastapi import HTTPException
 from app import schemas
 from app.crud.hospitals import get_hospital_by_email
 from app.crud.users import get_user_by_email
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.utils import validate_hospital_password, validate_password
 from app.oauth2 import hash_password, verify_password
 import secrets
 from app.models import PasswordResetToken
-from datetime import datetime,timedelta
+from datetime import datetime, timedelta
+from sqlalchemy.future import select, delete
 
-
-
-def update_password(payload: schemas.PasswordResetConfirm, db: Session):
-
-    user = get_user_by_email(db=db, email=payload.email)
-    hospital = get_hospital_by_email(db=db, email=payload.email)
+async def update_password(payload: schemas.PasswordResetConfirm, db: AsyncSession):
+    user = await get_user_by_email(db=db, email=payload.email)
+    hospital = await get_hospital_by_email(db=db, email=payload.email)
     if not user and not hospital:
         raise HTTPException(
             status_code=404, detail="Not found"
@@ -30,7 +28,7 @@ def update_password(payload: schemas.PasswordResetConfirm, db: Session):
 
     # update user's password
     if user:
-        if  verify_password(payload.new_password, user.password):
+        if verify_password(payload.new_password, user.password):
             raise HTTPException(status_code=400, detail="For security reasons, new password cannot be the same as the old password.")
 
         # Validate password
@@ -40,32 +38,31 @@ def update_password(payload: schemas.PasswordResetConfirm, db: Session):
             raise HTTPException(status_code=400, detail=user_password_validation_result)
 
         user.password = new_password_hashed
-        db.commit()
-        db.refresh(user)
+        await db.commit()
+        await db.refresh(user)
         return user
-    
-    #updating hospital's passsword
+
+    # updating hospital's password
     if hospital:
         if verify_password(payload.new_password, hospital.password):
             raise HTTPException(status_code=400, detail="For Security reasons, new password cannot be the same as the old password.")
 
-        #validate password
+        # validate password
         hospital_password_validation_result = validate_hospital_password(payload.new_password, hospital.name, hospital.owner_name)
 
         if hospital_password_validation_result != "Password is valid":
             raise HTTPException(status_code=400, detail=hospital_password_validation_result)
-        
+
         hospital.password = new_password_hashed
-        db.commit()
-        db.refresh(hospital)
+        await db.commit()
+        await db.refresh(hospital)
         return hospital
-   
 
 def generate_otp(length: int = 6) -> str:
     characters = string.digits  # Digits-only OTP
     return ''.join(secrets.choice(characters) for _ in range(length))
 
-def create_password_reset_token(email: str, db: Session) -> str:    
+async def create_password_reset_token(email: str, db: AsyncSession) -> str:
     otp = generate_otp()
     reset_token = PasswordResetToken(
         token=otp,
@@ -73,11 +70,13 @@ def create_password_reset_token(email: str, db: Session) -> str:
         expires_at=datetime.now() + timedelta(minutes=5)  # Expires in 5 minutes
     )
     db.add(reset_token)
-    db.commit()
+    await db.commit()
     return otp
 
-#background task for periodic cleanup
-def delete_expired_tokens(db: Session):
+# background task for periodic cleanup
+async def delete_expired_tokens(db: AsyncSession):
     expired_time = datetime.now() - timedelta(hours=24)
-    db.query(PasswordResetToken).filter(PasswordResetToken.created_at < expired_time).delete()
-    db.commit()
+    await db.execute(
+        delete(PasswordResetToken).where(PasswordResetToken.created_at < expired_time)
+    )
+    await db.commit()

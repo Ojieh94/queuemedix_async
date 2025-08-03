@@ -1,8 +1,8 @@
-import smtplib
 import os
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from dotenv import load_dotenv
+import aiosmtplib
 
 # Load environment variables
 load_dotenv()
@@ -13,8 +13,8 @@ SMTP_SERVER = os.getenv("SMTP_SERVER")
 SMTP_PORT = int(os.getenv("SMTP_PORT", 587))
 
 
-def send_email(to_email: str, subject: str, body: str) -> bool:
-    """Generic function to send emails via SMTP"""
+async def send_email(to_email: str, subject: str, body: str) -> bool:
+    """Generic function to send emails via SMTP asynchronously"""
     msg = MIMEMultipart()
     msg["From"] = SMTP_USER
     msg["To"] = to_email
@@ -22,18 +22,21 @@ def send_email(to_email: str, subject: str, body: str) -> bool:
     msg.attach(MIMEText(body, "html"))
 
     try:
-        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
-            server.starttls()
-            server.login(SMTP_USER, SMTP_PASSWORD)
-            server.sendmail(SMTP_USER, to_email, msg.as_string())
-
+        await aiosmtplib.send(
+            msg,
+            hostname=SMTP_SERVER,
+            port=SMTP_PORT,
+            start_tls=True,
+            username=SMTP_USER,
+            password=SMTP_PASSWORD,
+        )
         print(f"Email sent successfully: {subject}")
         return True
     except Exception as e:
         print(f"Failed to send email: {subject}. Error: {e}")
         return False
 
-def send_password_reset_email(to_email: str, name: str, token: str):
+async def send_password_reset_email(to_email: str, name: str, token: str):
     subject = "Password Reset"
     # reset_link = f"https://www.queuemedix.com/forgot-password?token={token}"
 
@@ -54,10 +57,10 @@ def send_password_reset_email(to_email: str, name: str, token: str):
     </body>
     </html>
     """
-    return send_email(to_email, subject, body)
+    return await send_email(to_email, subject, body)
     
 
-def send_successful_reset_email(to_email: str, name: str):
+async def send_successful_reset_email(to_email: str, name: str):
     subject = "Password Reset Successful"
     login_link = f"https://www.queuemedix.com/signin"
 
@@ -79,4 +82,4 @@ def send_successful_reset_email(to_email: str, name: str):
     </body>
     </html>
     """
-    return send_email(to_email, subject, body)
+    return await send_email(to_email, subject, body)

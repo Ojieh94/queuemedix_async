@@ -1,42 +1,49 @@
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 
 from app import models, schemas
 
 
-def create_record(db: Session, payload: schemas.MedicalRecordCreate) -> models.MedicalRecord:
+async def create_record(db: AsyncSession, payload: schemas.MedicalRecordCreate) -> models.MedicalRecord:
     medical_record = models.MedicalRecord(**payload.model_dump())
-
     db.add(medical_record)
-    db.commit()
-    db.refresh(medical_record)
+    await db.commit()
+    await db.refresh(medical_record)
     return medical_record
 
 
-def get_record(db: Session, record_id: int) -> models.MedicalRecord:
-    return db.query(models.MedicalRecord).filter(models.MedicalRecord.id == record_id).first()
+async def get_record(db: AsyncSession, record_id: int) -> models.MedicalRecord:
+    result = await db.execute(
+        select(models.MedicalRecord).where(models.MedicalRecord.id == record_id)
+    )
+    return result.scalars().first()
 
 
-def get_patient_record(db: Session, patient_id: int) -> models.MedicalRecord:
-    return db.query(models.MedicalRecord).filter(models.MedicalRecord.patient_id == patient_id).first()
+async def get_patient_record(db: AsyncSession, patient_id: int) -> models.MedicalRecord:
+    result = await db.execute(
+        select(models.MedicalRecord).where(models.MedicalRecord.patient_id == patient_id)
+    )
+    return result.scalars().first()
 
-def update_record(db: Session, record_id: int, record_payload: schemas.MedicalRecordUpdate) -> models.MedicalRecord:
-    record = get_record(db=db,record_id=record_id)
+
+async def update_record(db: AsyncSession, record_id: int, record_payload: schemas.MedicalRecordUpdate) -> models.MedicalRecord:
+    record = await get_record(db=db, record_id=record_id)
     if not record:
         return None
-    
+
     record_update = record_payload.model_dump(exclude_unset=True)
     for k, v in record_update.items():
-        setattr(k, v, record)
+        setattr(record, k, v)
 
-    db.commit()
-    db.refresh(record)
+    await db.commit()
+    await db.refresh(record)
     return record
-    
 
-def delete_record(db: Session, record_id: int):
-    record = get_record(db, record_id=record_id)
+
+async def delete_record(db: AsyncSession, record_id: int):
+    record = await get_record(db, record_id=record_id)
     if not record:
         return None
-    
-    db.delete(record)
-    db.commit()
+
+    await db.delete(record)
+    await db.commit()
